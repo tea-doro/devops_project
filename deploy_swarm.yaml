@@ -1,0 +1,51 @@
+version: "3.8"
+
+services:
+  db:
+    image: docker.io/mysql:8
+    environment:
+      MYSQL_ROOT_PASSWORD: pass
+      MYSQL_DATABASE: tempdb
+      MYSQL_USER: dorotea
+      MYSQL_PASSWORD: lozinka55
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks:
+      - aplikacija
+
+  tempconverter:
+    image: quay.io/drukav/devops_project:dev
+    ports:
+      - "5000:5000"
+    environment:
+      DB_HOST: db
+      DB_USER: dorotea
+      DB_PASS: lozinka55
+      DB_NAME: tempdb
+      STUDENT: "Dorotea Rukav"
+      COLLEGE: "Algebra Bernays University"
+    deploy:
+      replicas: 2
+    networks:
+      - aplikacija
+
+  lb:
+    image: nginx:alpine
+    ports:
+      - "80:80"
+    configs:
+      - source: nginx_conf
+        target: /etc/nginx/nginx.conf
+    networks:
+      - aplikacija
+
+volumes:
+  mysql_data:
+
+configs:
+  nginx_conf:
+    external: true
+
+networks:
+  aplikacija:
+    driver: overlay

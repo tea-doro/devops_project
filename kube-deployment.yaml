@@ -1,0 +1,199 @@
+# PV and PVC configuration
+## ovdje inicijaliziramo prostor za disk na koji će se spremati podaci iz mysql baze
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pv-mysql
+spec:
+  storageClassName: manual
+  capacity:
+    storage: 1Gi
+  accessModes:
+    - ReadWriteOnce
+  hostPath:
+    path: /mnt/mysql
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pvc-mysql
+spec:
+  storageClassName: manual
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+# ConfigMap
+## ovdje konfiguriramo environment varijable koje su potrebne bazi
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mysql-config
+data:
+  MYSQL_ROOT_PASSWORD: pass
+  MYSQL_DATABASE: tempdb
+  MYSQL_USER: dorotea
+  MYSQL_PASSWORD: lozinka55
+---
+# ConfigMap
+## ovdje konfiguriramo environment varijable koje su potrebne aplikaciji
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tempconverter-config
+data:
+  DB_HOST: mysql-service
+  DB_USER: dorotea
+  DB_PASS: lozinka55
+  DB_NAME: tempdb
+  STUDENT: "Dorotea Rukav"
+  COLLEGE: "Algebra Bernays University"
+---
+# MySQL
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deployment-mysql
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mysql
+  template:
+    metadata:
+      labels:
+        app: mysql
+    spec:
+      containers:
+      - name: mysql
+        image: docker.io/mysql:8
+        ports:
+        - containerPort: 3306
+        envFrom:
+        - configMapRef:
+            name: mysql-config
+        volumeMounts:
+        - name: data-mysql
+          mountPath: /var/lib/mysql
+      volumes:
+      - name: data-mysql
+        persistentVolumeClaim:
+          claimName: pvc-mysql
+---
+# MySQL service
+## exposamo MySQL kao kubernetes servis
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql-service
+spec:
+  selector:
+    app: mysql
+  ports:
+    - protocol: TCP
+      port: 3306
+      targetPort: 3306
+  type: ClusterIP
+---
+# Tempconverter Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deployment-tempconverter
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: tempconverter
+  template:
+    metadata:
+      labels:
+        app: tempconverter
+    spec:
+      containers:
+      - name: tempconverter
+        image: quay.io/drukav/devops_project:dev
+        ports:
+        - containerPort: 5000
+        envFrom:
+        - configMapRef:
+            name: tempconverter-config
+---
+# Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: tempconverter-service
+spec:
+  selector:
+    app: tempconverter
+  ports:
+    - protocol: TCP
+      port: 5000
+      targetPort: 5000
+  type: ClusterIP
+---
+# Nginx ConfigMap
+## identicno kao nginx.conf
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nginx-configmap
+data:
+  nginx.conf: |
+    events { }
+    http {
+      upstream application {
+        server tempconverter-service:5000;
+      }
+      server {
+        listen 80;
+        location / {
+          proxy_pass http://application;
+        }
+      }
+    }
+---
+# Nginx Deployment and Service
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deployment-nginx
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: nginx
+  template:
+    metadata:
+      labels:
+        app: nginx
+    spec:
+      containers:
+      - name: nginx
+        image: nginx:latest
+        ports:
+        - containerPort: 80
+        volumeMounts:
+        - name: nginx-config
+          mountPath: /etc/nginx/nginx.conf
+          subPath: nginx.conf
+      volumes:
+      - name: nginx-config
+        configMap:
+          name: nginx-configmap
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nginx-service
+spec:
+  selector:
+    app: nginx
+  ports:
+    - protocol: TCP
+      port: 80
+      targetPort: 80
+  type: NodePort
